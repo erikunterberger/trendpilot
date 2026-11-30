@@ -150,6 +150,40 @@ def load() -> dict:
     if isinstance(th, dict) and th.get("tactical_months"):
         s["tactical_months"] = th["tactical_months"]
     s["profile_loaded"] = bool(fm)
+    if paper_sizing_active():
+        apply_aggressive_paper(s)
+    return s
+
+
+# Opt-in sizing for the paper test only (PAPER_SIZING=aggressive together with
+# paper auto-trading): bigger positions and a nearly fully invested account,
+# to see what the picks do with real weight behind them. It overrides the
+# profile's position cap and cash buffer, so it never applies to a live
+# account or an advice-only run.
+AGGRESSIVE_PAPER = {
+    "risk_per_trade_pct": 1.5,
+    "max_position_pct": 20.0,
+    "max_total_exposure_pct": 95.0,  # 5% left for limit-order slippage
+    "max_new_ideas": 8,
+}
+
+
+def paper_sizing_active() -> bool:
+    return (config.PAPER_SIZING == "aggressive" and config.ALPACA_ENV == "paper"
+            and config.ALPACA_AUTOTRADE == "paper")
+
+
+def apply_aggressive_paper(s: dict) -> dict:
+    """Swap in AGGRESSIVE_PAPER and widen the category caps by the same
+    factor as the total-invested cap, so the categories don't become the
+    new bottleneck."""
+    scale = AGGRESSIVE_PAPER["max_total_exposure_pct"] / s["max_total_exposure_pct"]
+    s.update(AGGRESSIVE_PAPER)
+    s["bucket_max_pct"] = {k: round(min(v * scale, s["max_total_exposure_pct"]), 1)
+                           for k, v in s["bucket_max_pct"].items()}
+    s["sizing_mode"] = (f"aggressive paper test: {s['risk_per_trade_pct']}% risk per trade, "
+                        f"up to {s['max_position_pct']:.0f}% per position, "
+                        f"up to {s['max_total_exposure_pct']:.0f}% invested")
     return s
 
 

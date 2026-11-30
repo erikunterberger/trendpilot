@@ -128,7 +128,8 @@ def from_quote(quote: dict) -> dict:
     isn't available. FMP quotes carry 50/200-day averages and the 52-week
     range; ATR is approximated from today's range and flagged as such."""
     price = quote.get("price")
-    if not price:
+    if not price or quote.get("source") == "alpaca":
+        # Alpaca's fallback quote is a bare price, not an indicator set.
         return {}
     sma50, sma200 = quote.get("priceAvg50"), quote.get("priceAvg200")
     hi, lo = quote.get("dayHigh"), quote.get("dayLow")

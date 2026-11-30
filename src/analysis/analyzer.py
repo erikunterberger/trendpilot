@@ -94,7 +94,7 @@ price evidence from its technicals: trend, relative strength vs SPY \
 you're using. If price action contradicts the story, say so or skip it.
 - A big move today is not a thesis. Don't pick something mainly because it \
 spiked unless the track record shows `same_day_mover` picks working.
-- Quality over quantity: 0 to 5 new ideas. Zero is a valid answer on a \
+- Quality over quantity: 0 to __MAX_IDEAS__ new ideas. Zero is a valid answer on a \
 day with nothing good. Don't re-recommend a ticker that's already an open \
 position — review it instead.
 - Trading approach: the investor wants SHORT-TERM ENTRIES — stocks \
@@ -493,10 +493,15 @@ def _validate_ideas(raw: list, eligible: list[dict]) -> tuple[list[dict], list[s
     return ideas, dropped
 
 
+def system_prompt(max_ideas: int = 5) -> str:
+    return SYSTEM_PROMPT.replace("__MAX_IDEAS__", str(int(max_ideas)))
+
+
 def build_analysis(market_snapshot: dict, news_bundle: dict, history: list[dict], ctx: dict) -> dict:
     """Runs the full pipeline. ctx: today, constraints, track_record,
     open_positions, benchmark_technicals, blocked_setups, and optionally
-    max_share_price (used locally for screening; never put in the payload).
+    max_share_price (used locally for screening; never put in the payload)
+    and max_new_ideas (default 5).
 
     Returns {report, ideas, reviews, eligible, rejected, dropped}."""
     client = _client()
@@ -533,7 +538,7 @@ def build_analysis(market_snapshot: dict, news_bundle: dict, history: list[dict]
     draft = _generate(
         client,
         "Here is today's data payload, as JSON. Produce the report per your instructions.\n\n" + payload_json,
-        system=SYSTEM_PROMPT,
+        system=system_prompt(ctx.get("max_new_ideas") or 5),
     )
 
     print("  Stage 3/4: verification pass...")

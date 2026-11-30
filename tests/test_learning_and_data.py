@@ -137,6 +137,8 @@ class FMPClient(unittest.TestCase):
             mock.patch.object(fmp_client.config, "FMP_API_KEY", KEY),
             mock.patch.object(fmp_client.config, "FMP_DAILY_LIMIT", 250),
             mock.patch.object(fmp_client.config, "FMP_CRITICAL_RESERVE", 40),
+            # These tests are about FMP; keep the Alpaca fallback out of them.
+            mock.patch.object(market_data.alpaca_data, "is_configured", return_value=False),
         ]
         for p in self.patches:
             p.start()

@@ -10,7 +10,7 @@ import re
 import time
 from datetime import date, timedelta
 
-from src.fetchers import fmp_client
+from src.fetchers import alpaca_data, fmp_client
 from src.fetchers.fmp_client import TTL_DAILY, TTL_LIVE, TTL_WEEK, FMPQuotaExhausted
 
 # Movers below these thresholds are micro-cap noise or data errors, not
@@ -53,10 +53,13 @@ def is_leveraged_or_inverse(name: str | None) -> bool:
 
 
 def get_quote(symbol: str, critical: bool = False) -> dict:
-    """Latest quote, or {} if FMP has none for this symbol.
+    """Latest quote, or {} if neither FMP nor the Alpaca fallback has one.
+    The Alpaca fallback carries only the price (`source: "alpaca"`).
     Raises FMPQuotaExhausted rather than returning {} when out of quota."""
     data = fmp_client.get_soft("quote", {"symbol": symbol}, ttl=TTL_LIVE, critical=critical)
-    return data[0] if isinstance(data, list) and data else {}
+    if isinstance(data, list) and data:
+        return data[0]
+    return alpaca_data.get_latest_price(symbol)
 
 
 def get_profile(symbol: str) -> dict:
@@ -213,10 +216,18 @@ def _normalize_bars(data) -> list[dict]:
 
 def get_history(symbol: str, critical: bool = False,
                 calendar_days: int = HISTORY_CALENDAR_DAYS) -> list[dict]:
-    """Daily bars for roughly the last 13 months, oldest first. [] if FMP has
-    no history for the symbol or the plan doesn't include it.
+    """Daily bars for roughly the last 13 months, oldest first. FMP first;
+    when FMP has none for the symbol (often HTTP 402 on the free plan), the
+    same bars from Alpaca's market-data API if Alpaca keys are configured.
+    [] if neither has any. An exhausted FMP quota still raises."""
+    bars = _fmp_history(symbol, critical, calendar_days)
+    if bars:
+        return bars
+    return alpaca_data.get_daily_bars(symbol, calendar_days)
 
-    Prefers the OHLC endpoint (true ranges, intraday stop checks) and falls
+
+def _fmp_history(symbol: str, critical: bool, calendar_days: int) -> list[dict]:
+    """Prefers the OHLC endpoint (true ranges, intraday stop checks) and falls
     back to the close-only one. If OHLC is refused but close-only works, the
     plan probably lacks OHLC, so close-only is used directly for a week
     before OHLC is probed again. A symbol with no data on either endpoint

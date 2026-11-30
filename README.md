@@ -162,15 +162,19 @@ ALPACA_API_KEY_ID=...
 ALPACA_API_SECRET_KEY=...
 ALPACA_ENV=paper          # paper | live — each has its own keys
 ALPACA_AUTOTRADE=paper    # optional: let the agent trade the PAPER account itself
+PAPER_SIZING=aggressive   # optional, paper only: bigger positions, up to ~95% invested
 ```
 
 ```bash
 python -m src.fetchers.broker_alpaca    # connection check: balances, margin status, positions — never prints keys
+python -m src.fetchers.alpaca_data KHC  # price-data fallback check: daily bars + latest trade
 ```
 
 With an account connected, TrendPilot sizes in **whole shares** (Alpaca only allows day orders on fractional shares, so they can't hold a standing stop), only considers stocks you can afford one share of, counts real holdings against allocation limits, and checks your stop orders every run (missing, partial, too low, should switch to trailing, still holding something the plan sold). It also warns if margin or short selling is enabled.
 
 With `ALPACA_AUTOTRADE=paper`, each run also places the trades: one OTO order per entry (limit buy + stop), stop raises, the switch to a native trailing stop, exits, and cancellation of entries that never filled. Paper equity vs. the S&P 500 since auto-trading began is shown in every report. **There is no live auto-trading.**
+
+The default sizing is deliberately cautious (0.75% risk per trade, 10% per position, at most 70% invested), so a paper account mostly sits in cash and roughly tracks it. `PAPER_SIZING=aggressive` stress-tests the picks with real weight behind them: 1.5% risk per trade, up to 20% per position, up to 95% invested, up to 8 new ideas a day, category caps widened in proportion. It only takes effect together with paper auto-trading, and every report notes it.
 
 ### Scheduling
 
@@ -197,7 +201,7 @@ No network access needed. Covers stops, gaps, breakeven, trailing and flat-trade
 
 - **No proven edge yet.** The rules follow well-documented effects (momentum, trend following, risk-based sizing), but whether this combination beats the S&P 500 is exactly what the paper-trading test measures.
 - **Daily data.** Positions are re-evaluated once a day; intraday protection comes from stop orders at the broker.
-- **Free-tier data.** FMP's free plan covers a limited symbol set, which narrows the universe, especially for small accounts.
+- **Free-tier data.** FMP's free plan covers a limited symbol set. With Alpaca keys configured, missing price history and quotes come from Alpaca's market-data API instead (`src/fetchers/alpaca_data.py`, read-only; data more than a week old, such as a delisted stock's, is ignored), but company profiles and ratios still need FMP coverage.
 - **Paper fills are generous.** Real fills would usually be somewhat worse.
 - **No chart-pattern recognition.** Signals come from price-derived indicators, not drawn patterns, by design: the evidence for classic patterns is weak.
 
@@ -206,7 +210,6 @@ No network access needed. Covers stops, gaps, breakeven, trailing and flat-trade
 - Systematic momentum score (6–12-month return, 52-week-high proximity, relative strength) to rank candidates
 - Post-earnings-announcement drift signal
 - Lightweight positions-only run (no LLM) for after the close
-- Alpaca market data as a fallback for symbols outside FMP's free plan
 
 ---
 

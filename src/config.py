@@ -24,6 +24,9 @@ ALPACA_ENV = os.getenv("ALPACA_ENV", "paper").strip().lower()
 # Opt-in for automatic order placement. Only the value "paper" does anything,
 # and only together with ALPACA_ENV=paper: there is no live auto-trading.
 ALPACA_AUTOTRADE = os.getenv("ALPACA_AUTOTRADE", "").strip().lower()
+# Optional paper-test sizing ("aggressive" = bigger positions, ~fully invested).
+# Ignored unless paper auto-trading is on; see strategy.AGGRESSIVE_PAPER.
+PAPER_SIZING = os.getenv("PAPER_SIZING", "").strip().lower()
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 ANALYSIS_MODEL = os.getenv("ANALYSIS_MODEL", "gemini-2.5-flash")

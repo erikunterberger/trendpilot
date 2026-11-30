@@ -23,7 +23,7 @@ from src.analysis import account as account_mod
 from src.analysis import analyzer, performance, positions, technicals
 from src.analysis import strategy as strategy_mod
 from src.execution import paper_trader
-from src.fetchers import broker_alpaca, fmp_client, market_data, news_fetcher
+from src.fetchers import alpaca_data, broker_alpaca, fmp_client, market_data, news_fetcher
 from src.fetchers.fmp_client import FMPQuotaExhausted
 from src.report import advice, dashboard, emailer, obsidian, report_builder
 
@@ -110,6 +110,10 @@ def run(send_email: bool) -> None:
     if not s["profile_loaded"]:
         notes.append("Investor profile not found — using default limits (10% max per position).")
         print("Warning: profile/investor-one-pager.md not found; using default limits.")
+    if s.get("sizing_mode"):
+        notes.append(f"Sizing: {s['sizing_mode']} (PAPER_SIZING=aggressive; overrides the profile's "
+                     f"position cap and cash buffer on the paper account only).")
+        print(f"Sizing: {s['sizing_mode']}.")
 
     # Brokerage account (read-only). Used locally for sizing, allocation and
     # order checks; never included in anything sent to the model.
@@ -176,7 +180,10 @@ def run(send_email: bool) -> None:
         "benchmark_technicals": bench_tech,
         "blocked_setups": policy["blocked_setups"],
         "max_share_price": max_share_price,
+        "max_new_ideas": s["max_new_ideas"],
     }), notes)
+    if alpaca_data.used:
+        print(f"  Price data from Alpaca (not covered by FMP): {', '.join(sorted(alpaca_data.used))}")
     unaffordable = [r["ticker"] for r in result["rejected"] if r["reason"] == analyzer.UNAFFORDABLE]
     if unaffordable:
         notes.append(f"Screened out {len(unaffordable)} candidate(s) priced above ${max_share_price:,.2f} a share "
