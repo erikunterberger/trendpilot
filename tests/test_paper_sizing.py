@@ -40,10 +40,17 @@ class Values(unittest.TestCase):
         s = strat.apply_aggressive_paper(strategy())
         self.assertEqual((s["risk_per_trade_pct"], s["max_position_pct"],
                           s["max_total_exposure_pct"], s["max_new_ideas"]), (1.5, 20.0, 95.0, 8))
-        # 95/70 of the defaults, never above the total cap.
+        # 95/70 of the defaults, at least 40% each, never above the total cap.
         self.assertAlmostEqual(s["bucket_max_pct"]["growth_momentum"], 74.6, places=1)
-        self.assertAlmostEqual(s["bucket_max_pct"]["defensive_income"], 20.4, places=1)
-        self.assertTrue(all(v <= 95.0 for v in s["bucket_max_pct"].values()))
+        self.assertEqual(s["bucket_max_pct"]["defensive_income"], 40.0)
+        self.assertEqual(s["bucket_max_pct"]["speculative"], 40.0)
+        self.assertTrue(all(40.0 <= v <= 95.0 for v in s["bucket_max_pct"].values()))
+
+    def test_pricey_share_fits_next_to_an_existing_holding(self):
+        # 12/1: XLV, one share = 18.2% of the account, with PFE (8.5%) already in
+        # the defensive category. 20.4% cap -> 11.9% room (passed); now 31.5%.
+        s = strat.apply_aggressive_paper(strategy())
+        self.assertGreater(s["bucket_max_pct"]["defensive_income"] - 8.5, 18.2)
 
     def test_does_not_mutate_defaults(self):
         strat.apply_aggressive_paper(strategy())

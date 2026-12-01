@@ -166,6 +166,11 @@ AGGRESSIVE_PAPER = {
     "max_total_exposure_pct": 95.0,  # 5% left for limit-order slippage
     "max_new_ideas": 8,
 }
+# Every category may hold at least this much in the aggressive paper test.
+# With the profile's caps (~20% for defensive/core), one pricey whole share
+# (e.g. a $180 ETF = 18% of $1,000) couldn't fit next to an existing holding.
+# The 20% per-position cap still forces at least five positions.
+AGGRESSIVE_CATEGORY_MIN_PCT = 40.0
 
 
 def paper_sizing_active() -> bool:
@@ -174,13 +179,15 @@ def paper_sizing_active() -> bool:
 
 
 def apply_aggressive_paper(s: dict) -> dict:
-    """Swap in AGGRESSIVE_PAPER and widen the category caps by the same
-    factor as the total-invested cap, so the categories don't become the
-    new bottleneck."""
+    """Swap in AGGRESSIVE_PAPER and widen the category caps — by the same
+    factor as the total-invested cap, and to at least
+    AGGRESSIVE_CATEGORY_MIN_PCT — so the categories don't become the new
+    bottleneck."""
     scale = AGGRESSIVE_PAPER["max_total_exposure_pct"] / s["max_total_exposure_pct"]
     s.update(AGGRESSIVE_PAPER)
-    s["bucket_max_pct"] = {k: round(min(v * scale, s["max_total_exposure_pct"]), 1)
-                           for k, v in s["bucket_max_pct"].items()}
+    s["bucket_max_pct"] = {
+        k: round(min(max(v * scale, AGGRESSIVE_CATEGORY_MIN_PCT), s["max_total_exposure_pct"]), 1)
+        for k, v in s["bucket_max_pct"].items()}
     s["sizing_mode"] = (f"aggressive paper test: {s['risk_per_trade_pct']}% risk per trade, "
                         f"up to {s['max_position_pct']:.0f}% per position, "
                         f"up to {s['max_total_exposure_pct']:.0f}% invested")
