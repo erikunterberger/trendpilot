@@ -178,7 +178,7 @@ The default sizing is deliberately cautious (0.75% risk per trade, 10% per posit
 
 ### Scheduling
 
-A daily run before the market opens is the intended cadence: decisions use daily bars, and stop orders at the broker protect positions in between. On Windows, point Task Scheduler at `venv\Scripts\pythonw.exe -m src.daily_runner` (working directory = repo root) weekdays at 7:00 AM, plus *at log on* and *on workstation unlock* triggers as a catch-up for a laptop that slept through 7:00 (enable *wake to run* and *run as soon as possible after a missed start*). `pythonw` means no console window to close by accident, and `src/daily_runner.py` runs the pipeline at most once per weekday (skips weekends, retries a failed day at most twice). Output is appended to `reports/run_log.txt`; `run_daily.bat` starts the same runner by hand.
+A daily run before the market opens is the intended cadence: decisions use daily bars, and stop orders at the broker protect positions in between. On Windows, point Task Scheduler at `venv\Scripts\pythonw.exe -m src.daily_runner` (working directory = repo root) weekdays at 7:00 AM, plus *at log on* and *on workstation unlock* triggers as a catch-up for a laptop that slept through 7:00 (enable *wake to run* and *run as soon as possible after a missed start*). `pythonw` means no console window to close by accident, and `src/daily_runner.py` runs the pipeline at most once per weekday (skips weekends, retries a failed day at most twice, and waits up to 10 minutes for an internet connection first: a trigger that fires during a brief wake from standby often comes before Wi-Fi is back, and a start that never got online doesn't use up a retry). Output is appended to `reports/run_log.txt`; `run_daily.bat` starts the same runner by hand.
 
 ---
 
@@ -202,6 +202,7 @@ No network access needed. Covers stops, gaps, breakeven, trailing and flat-trade
 - **No proven edge yet.** The rules follow well-documented effects (momentum, trend following, risk-based sizing), but whether this combination beats the S&P 500 is exactly what the paper-trading test measures.
 - **Daily data.** Positions are re-evaluated once a day; intraday protection comes from stop orders at the broker.
 - **Free-tier data.** FMP's free plan covers a limited symbol set. With Alpaca keys configured, missing price history and quotes come from Alpaca's market-data API instead (`src/fetchers/alpaca_data.py`, read-only; data more than a week old, such as a delisted stock's, is ignored), but company profiles and ratios still need FMP coverage.
+- **Search grounding can disappear.** Gemini's Google Search tool has its own quota; when it refuses (HTTP 429), the run switches to plain Gemini for the rest of the analysis, tells the model to rely only on the fetched data, and notes it in the report.
 - **Paper fills are generous.** Real fills would usually be somewhat worse.
 - **No chart-pattern recognition.** Signals come from price-derived indicators, not drawn patterns, by design: the evidence for classic patterns is weak.
 

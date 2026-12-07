@@ -231,10 +231,26 @@ def _client() -> genai.Client:
     return genai.Client(api_key=api_key)
 
 
-def _generate(client, contents: str, system: str | None = None,
-              use_search: bool = True, max_tokens: int = 32768,
-              json_mode: bool = False) -> str:
-    cfg = types.GenerateContentConfig(
+# Google Search grounding has its own quota. On the free tier it can be
+# exhausted (or withdrawn) while plain requests still work: from 12/2/2026
+# every grounded call returned 429 and the agent made no picks for a week.
+# After the first grounded 429 in a run, the rest of the run goes without it.
+NO_SEARCH_NOTE = ("\n\nNote: Google Search is unavailable for this run. Rely only on the data "
+                  "provided here, and label anything not supported by it as an inference.")
+_search_blocked = False
+
+
+def search_blocked() -> bool:
+    return _search_blocked
+
+
+def reset_search_state() -> None:
+    global _search_blocked
+    _search_blocked = False
+
+
+def _config(system, max_tokens, use_search, json_mode):
+    return types.GenerateContentConfig(
         system_instruction=system,
         max_output_tokens=max_tokens,
         tools=[types.Tool(google_search=types.GoogleSearch())] if use_search else None,
@@ -242,11 +258,21 @@ def _generate(client, contents: str, system: str | None = None,
         response_mime_type="application/json" if json_mode and not use_search else None,
     )
 
+
+def _generate(client, contents: str, system: str | None = None,
+              use_search: bool = True, max_tokens: int = 32768,
+              json_mode: bool = False) -> str:
+    global _search_blocked
+    if use_search and _search_blocked:
+        use_search, contents = False, contents + NO_SEARCH_NOTE
+    cfg = _config(system, max_tokens, use_search, json_mode)
+
     # Gemini's free tier returns 503 under load often enough that a single
     # transient failure used to abort the whole run — after every market and
     # news call had already been spent. Retry the retryable codes first.
     response = None
-    for attempt in range(1, MAX_LLM_ATTEMPTS + 1):
+    attempt = 1
+    while attempt <= MAX_LLM_ATTEMPTS:
         try:
             response = client.models.generate_content(
                 model=config.ANALYSIS_MODEL, contents=contents, config=cfg
@@ -254,12 +280,21 @@ def _generate(client, contents: str, system: str | None = None,
             break
         except genai_errors.APIError as e:
             code = getattr(e, "code", None)
+            if code == 429 and use_search:
+                # Most likely the grounding quota, not the model's: drop
+                # search for the rest of the run and try again right away.
+                _search_blocked = True
+                use_search, contents = False, contents + NO_SEARCH_NOTE
+                cfg = _config(system, max_tokens, use_search, json_mode)
+                print("  Gemini refused Google Search (429 quota); continuing without search this run.")
+                continue
             if code not in RETRYABLE_STATUS_CODES or attempt == MAX_LLM_ATTEMPTS:
                 raise
             wait = RETRY_BACKOFF_SECONDS * attempt
             print(f"  Gemini returned {code}; retrying in {wait}s "
                   f"(attempt {attempt}/{MAX_LLM_ATTEMPTS})...")
             time.sleep(wait)
+            attempt += 1
 
     finish_reason = None
     if response.candidates:

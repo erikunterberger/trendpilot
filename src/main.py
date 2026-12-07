@@ -184,6 +184,9 @@ def run(send_email: bool) -> None:
     }), notes)
     if alpaca_data.used:
         print(f"  Price data from Alpaca (not covered by FMP): {', '.join(sorted(alpaca_data.used))}")
+    if analyzer.search_blocked():
+        notes.append("Google Search was unavailable to the AI today (Gemini quota), so stories "
+                     "weren't fact-checked live; the analysis used only the fetched news and data.")
     unaffordable = [r["ticker"] for r in result["rejected"] if r["reason"] == analyzer.UNAFFORDABLE]
     if unaffordable:
         notes.append(f"Screened out {len(unaffordable)} candidate(s) priced above ${max_share_price:,.2f} a share "
