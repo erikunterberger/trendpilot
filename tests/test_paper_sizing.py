@@ -30,9 +30,12 @@ class Activation(unittest.TestCase):
         self.assertEqual(load_with(auto="")["max_position_pct"], 10.0)
         self.assertEqual(load_with(sizing="")["max_position_pct"], 10.0)
 
-    def test_default_run_has_no_sizing_note(self):
-        self.assertNotIn("sizing_mode", load_with(sizing=""))
-        self.assertIn("aggressive paper test", load_with()["sizing_mode"])
+    def test_sizing_note_names_the_level(self):
+        self.assertIn("risk level 1 of 6", load_with(sizing="")["sizing_mode"])
+        self.assertIn("risk level 3 of 6 (Aggressive)", load_with()["sizing_mode"])
+        live = load_with(env="live")
+        self.assertNotIn("sizing_mode", live)
+        self.assertEqual(live["risk_level"], 1)
 
 
 class Values(unittest.TestCase):

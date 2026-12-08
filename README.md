@@ -174,7 +174,18 @@ With an account connected, TrendPilot sizes in **whole shares** (Alpaca only all
 
 With `ALPACA_AUTOTRADE=paper`, each run also places the trades: one OTO order per entry (limit buy + stop), stop raises, the switch to a native trailing stop, exits, and cancellation of entries that never filled. Paper equity vs. the S&P 500 since auto-trading began is shown in every report. **There is no live auto-trading.**
 
-The default sizing is deliberately cautious (0.75% risk per trade, 10% per position, at most 70% invested), so a paper account mostly sits in cash and roughly tracks it. `PAPER_SIZING=aggressive` stress-tests the picks with real weight behind them: 1.5% risk per trade, up to 20% per position, up to 95% invested, up to 8 new ideas a day, and category caps of at least 40% each (so one pricey whole share still fits next to an existing holding; the 20% position cap still forces five or more positions). It only takes effect together with paper auto-trading, and every report notes it.
+The default sizing is deliberately cautious (0.75% risk per trade, 10% per position, at most 70% invested), so a paper account mostly sits in cash and roughly tracks it. For the paper account, the dashboard has a **risk slider** (levels 1–6, saved to `profile/risk_level.json`). It isn't live: each run reads the level once at the start and sizes that run's *new* buys; open positions keep their size and stops, and exits are identical at every level. No level lowers the quality bar or adds margin, options or leveraged ETFs.
+
+| Level | Risk per trade | Max per stock | Max invested | Ideas per run | Categories |
+|---|---|---|---|---|---|
+| 1 Cautious | 0.75% | 10% | 70% | 5 | profile limits |
+| 2 Moderate | 1.0% | 15% | 85% | 6 | at least 30% each |
+| 3 Aggressive | 1.5% | 20% | 95% | 8 | at least 40% each |
+| 4 Very aggressive | 2.25% | 25% | 98% | 8 | at least 50% each |
+| 5 Max | 3.0% | 33% | 98% | 10 | no limit |
+| 6 Concentrated | 5.0% | 50% | 98% | 4 | no limit |
+
+Every new trade records the level it was opened at, and the report's track record shows results by level. Live and advice-only runs always use level 1. Without a saved level, `PAPER_SIZING=aggressive` in `.env` means level 3.
 
 ### Scheduling
 

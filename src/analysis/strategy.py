@@ -5,7 +5,9 @@ read locally. Only the generic rules (excluded vehicles, position cap,
 horizon, risk tolerance) are ever sent to the model; nothing identifying
 from the profile leaves this machine.
 """
+import json
 import re
+from datetime import datetime
 
 import yaml
 
@@ -150,47 +152,133 @@ def load() -> dict:
     if isinstance(th, dict) and th.get("tactical_months"):
         s["tactical_months"] = th["tactical_months"]
     s["profile_loaded"] = bool(fm)
-    if paper_sizing_active():
-        apply_aggressive_paper(s)
+    if paper_autotrade_on():
+        apply_risk_level(s, paper_risk_level())
+    else:
+        s["risk_level"] = 1
     return s
 
 
-# Opt-in sizing for the paper test only (PAPER_SIZING=aggressive together with
-# paper auto-trading): bigger positions and a nearly fully invested account,
-# to see what the picks do with real weight behind them. It overrides the
-# profile's position cap and cash buffer, so it never applies to a live
-# account or an advice-only run.
-AGGRESSIVE_PAPER = {
-    "risk_per_trade_pct": 1.5,
-    "max_position_pct": 20.0,
-    "max_total_exposure_pct": 95.0,  # 5% left for limit-order slippage
-    "max_new_ideas": 8,
+# --------------------------------------------------------------------------
+# Paper-test risk levels
+# --------------------------------------------------------------------------
+# Set from the dashboard slider (saved to profile/risk_level.json) and read
+# once at the start of each run; it sizes that run's NEW buys only. Open
+# positions keep their size and stops, and exits are the same at every level.
+# Only the paper account with auto-trading on uses it: live and advice-only
+# runs always get level 1, the profile's own limits. No level lowers the
+# quality bar (price/market-cap floors, anti-chase rules, excluded vehicles).
+#
+# max_total < 100%: buys are limit orders up to 1% above the price and only
+# whole shares are bought. category_min None = no category limit beyond the
+# total cap.
+RISK_LEVELS = {
+    1: {"name": "Cautious", "risk_per_trade_pct": 0.75, "max_position_pct": 10.0,
+        "max_total_exposure_pct": 70.0, "max_new_ideas": 5, "category_min_pct": 0.0},
+    2: {"name": "Moderate", "risk_per_trade_pct": 1.0, "max_position_pct": 15.0,
+        "max_total_exposure_pct": 85.0, "max_new_ideas": 6, "category_min_pct": 30.0},
+    3: {"name": "Aggressive", "risk_per_trade_pct": 1.5, "max_position_pct": 20.0,
+        "max_total_exposure_pct": 95.0, "max_new_ideas": 8, "category_min_pct": 40.0},
+    4: {"name": "Very aggressive", "risk_per_trade_pct": 2.25, "max_position_pct": 25.0,
+        "max_total_exposure_pct": 98.0, "max_new_ideas": 8, "category_min_pct": 50.0},
+    5: {"name": "Max", "risk_per_trade_pct": 3.0, "max_position_pct": 33.0,
+        "max_total_exposure_pct": 98.0, "max_new_ideas": 10, "category_min_pct": None},
+    # Two picks can fill the account; a stopped-out trade costs ~5% (more on a gap).
+    6: {"name": "Concentrated", "risk_per_trade_pct": 5.0, "max_position_pct": 50.0,
+        "max_total_exposure_pct": 98.0, "max_new_ideas": 4, "category_min_pct": None},
 }
-# Every category may hold at least this much in the aggressive paper test.
-# With the profile's caps (~20% for defensive/core), one pricey whole share
-# (e.g. a $180 ETF = 18% of $1,000) couldn't fit next to an existing holding.
-# The 20% per-position cap still forces at least five positions.
-AGGRESSIVE_CATEGORY_MIN_PCT = 40.0
+MAX_RISK_LEVEL = max(RISK_LEVELS)
+
+# Kept for callers and tests from before the slider: the old
+# PAPER_SIZING=aggressive mode is level 3.
+AGGRESSIVE_PAPER = {k: RISK_LEVELS[3][k] for k in
+                    ("risk_per_trade_pct", "max_position_pct", "max_total_exposure_pct", "max_new_ideas")}
+AGGRESSIVE_CATEGORY_MIN_PCT = RISK_LEVELS[3]["category_min_pct"]
+
+
+def paper_autotrade_on() -> bool:
+    return config.ALPACA_ENV == "paper" and config.ALPACA_AUTOTRADE == "paper"
+
+
+def risk_level_path():
+    """Resolved at call time, next to the investor profile (git-ignored)."""
+    return PROFILE_PATH.parent / "risk_level.json"
+
+
+def valid_risk_level(value) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n in RISK_LEVELS and str(value).strip() == str(n) else None
+
+
+def saved_risk_level() -> int | None:
+    """The level saved from the dashboard, or None if none/invalid."""
+    try:
+        data = json.loads(risk_level_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return valid_risk_level((data or {}).get("level")) if isinstance(data, dict) else None
+
+
+def save_risk_level(level) -> int:
+    n = valid_risk_level(level)
+    if n is None:
+        raise ValueError(f"risk level must be a whole number from 1 to {MAX_RISK_LEVEL}")
+    path = risk_level_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"level": n, "set_at": datetime.now().isoformat(timespec="seconds")}),
+                   encoding="utf-8")
+    tmp.replace(path)
+    return n
+
+
+def paper_risk_level() -> int:
+    """Dashboard setting, else the older PAPER_SIZING=aggressive (= 3), else 1."""
+    saved = saved_risk_level()
+    if saved:
+        return saved
+    return 3 if config.PAPER_SIZING == "aggressive" else 1
 
 
 def paper_sizing_active() -> bool:
-    return (config.PAPER_SIZING == "aggressive" and config.ALPACA_ENV == "paper"
-            and config.ALPACA_AUTOTRADE == "paper")
+    """Whether this run sizes above the profile's cautious limits."""
+    return paper_autotrade_on() and paper_risk_level() > 1
+
+
+def apply_risk_level(s: dict, level: int) -> dict:
+    """Overlay one RISK_LEVELS row. Category caps widen by the same factor as
+    the total-invested cap and to at least the level's minimum, so one pricey
+    whole share still fits next to an existing holding; never above the total
+    cap. Level 1 leaves the profile's limits as they are."""
+    level = valid_risk_level(level) or 1
+    row = RISK_LEVELS[level]
+    if level > 1:
+        scale = row["max_total_exposure_pct"] / s["max_total_exposure_pct"]
+        s.update({k: row[k] for k in AGGRESSIVE_PAPER})
+        total = s["max_total_exposure_pct"]
+        cmin = total if row["category_min_pct"] is None else row["category_min_pct"]
+        s["bucket_max_pct"] = {k: round(min(max(v * scale, cmin), total), 1)
+                               for k, v in s["bucket_max_pct"].items()}
+    s["risk_level"] = level
+    s["sizing_mode"] = (f"risk level {level} of {MAX_RISK_LEVEL} ({row['name']}): "
+                        f"{s['risk_per_trade_pct']}% risk per trade, "
+                        f"up to {s['max_position_pct']:.0f}% per position, "
+                        f"up to {s['max_total_exposure_pct']:.0f}% invested")
+    return s
 
 
 def apply_aggressive_paper(s: dict) -> dict:
-    """Swap in AGGRESSIVE_PAPER and widen the category caps — by the same
-    factor as the total-invested cap, and to at least
-    AGGRESSIVE_CATEGORY_MIN_PCT — so the categories don't become the new
-    bottleneck."""
-    scale = AGGRESSIVE_PAPER["max_total_exposure_pct"] / s["max_total_exposure_pct"]
-    s.update(AGGRESSIVE_PAPER)
-    s["bucket_max_pct"] = {
-        k: round(min(max(v * scale, AGGRESSIVE_CATEGORY_MIN_PCT), s["max_total_exposure_pct"]), 1)
-        for k, v in s["bucket_max_pct"].items()}
-    s["sizing_mode"] = (f"aggressive paper test: {s['risk_per_trade_pct']}% risk per trade, "
-                        f"up to {s['max_position_pct']:.0f}% per position, "
-                        f"up to {s['max_total_exposure_pct']:.0f}% invested")
+    return apply_risk_level(s, 3)
+
+
+def risk_levels_table() -> list[dict]:
+    """For the dashboard slider."""
+    return [{"level": n, **row} for n, row in RISK_LEVELS.items()]
     return s
 
 

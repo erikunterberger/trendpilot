@@ -439,4 +439,99 @@
 
   /* ---------- full report ---------- */
   $("full-report").innerHTML = marked.parse(D.report_markdown || "");
+
+  /* ---------- paper risk slider ----------
+     Saved through dashboard_server.py (/api/risk) and read once at the start
+     of the next run. Not live: it sizes that run's new buys only. */
+  (function riskSlider() {
+    const A = D.advice || {};
+    let levels = A.risk_levels || [];  // empty in data.js from before the slider existed
+    const used = A.risk_level;
+    if (!(D.portfolio && D.portfolio.paper_account)) return;
+    if (!levels.length) {
+      // Old data.js: take the levels from the server, or stay hidden without one.
+      fetch("/api/risk").then((r) => r.json()).then((st) => {
+        if (st.levels && st.levels.length) { A.risk_levels = st.levels; riskSlider(); }
+      }).catch(() => {});
+      return;
+    }
+    $("risk-card").style.display = "";
+    $("risk-panel").innerHTML = `
+      <div class="risk-row">
+        <span class="muted">Cautious</span>
+        <input type="range" id="risk-range" min="1" max="${levels.length}" step="1" value="${used || 1}">
+        <span class="muted">Concentrated</span>
+        <span id="risk-value" class="risk-value"></span>
+      </div>
+      <div id="risk-detail" class="risk-detail"></div>
+      <div class="risk-actions">
+        <button id="risk-save" class="btn-refresh">Save for next run</button>
+        <span id="risk-status" class="refresh-status"></span>
+      </div>`;
+    const range = $("risk-range"), save = $("risk-save"), status = $("risk-status");
+    let saved = null, nextRun = used || 1, autotrade = true;
+
+    function level(n) { return levels.find((l) => l.level === Number(n)) || levels[0]; }
+    function statusText() {
+      if (!autotrade) return "Paper auto-trading is off, so runs use level 1.";
+      return `Next run uses level ${nextRun} (${esc(level(nextRun).name)})` +
+        (saved == null ? " — not set here yet" : "") +
+        (used ? ` · last run used level ${used}` : "");
+    }
+    function show() {
+      const L = level(range.value);
+      $("risk-value").textContent = `${L.level} — ${L.name}`;
+      const cats = L.category_min_pct == null ? "no category limit"
+        : L.level === 1 ? "your profile's category limits"
+        : `each category up to at least ${L.category_min_pct}%`;
+      $("risk-detail").innerHTML =
+        `Max loss per trade if its stop hits: <b>${L.risk_per_trade_pct}%</b> of the account · ` +
+        `max per stock: <b>${L.max_position_pct}%</b> · max invested: <b>${L.max_total_exposure_pct}%</b> · ` +
+        `up to <b>${L.max_new_ideas}</b> new ideas a run · ${cats}.` +
+        (L.level === 6
+          ? `<div class="risk-warn">Concentrated: two picks can fill the account, and one stopped-out trade costs about 5% — more if it gaps down. Paper money only.</div>`
+          : "");
+      save.disabled = range.disabled || Number(range.value) === nextRun;
+    }
+
+    range.addEventListener("input", show);
+    save.addEventListener("click", async () => {
+      save.disabled = true;
+      status.className = "refresh-status";
+      status.textContent = "Saving…";
+      try {
+        const res = await fetch("/api/risk", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-TrendPilot": "1" },
+          body: JSON.stringify({ level: Number(range.value) }),
+        });
+        const st = await res.json();
+        if (!res.ok) throw new Error(st.error || "HTTP " + res.status);
+        saved = st.saved; nextRun = st.next_run; autotrade = st.paper_autotrade;
+        status.className = "refresh-status ok";
+        status.textContent = "Saved — " + statusText();
+      } catch (err) {
+        status.className = "refresh-status error";
+        status.textContent = "Couldn't save: " + err.message;
+      }
+      show();
+    });
+
+    fetch("/api/risk")
+      .then((r) => r.json())
+      .then((st) => {
+        if (st.levels && st.levels.length) levels = st.levels;
+        saved = st.saved; nextRun = st.next_run; autotrade = st.paper_autotrade;
+        range.value = nextRun;
+        status.textContent = statusText();
+        show();
+      })
+      .catch(() => {
+        range.disabled = true;
+        status.textContent = "Read-only here — open the dashboard with start_dashboard.bat to change the level." +
+          (used ? ` Last run used level ${used}.` : "");
+        show();
+      });
+    show();
+  })();
 })();

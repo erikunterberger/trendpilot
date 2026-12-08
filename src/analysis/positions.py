@@ -610,6 +610,7 @@ def open_new_ideas(book: dict, ideas: list[dict], today: str, s: dict, policy: d
             "horizon": idea["horizon"],
             "horizon_days": strat.HORIZONS[idea["horizon"]],
             "conviction": idea.get("conviction"),
+            "risk_level": s.get("risk_level", 1),
             "thesis": idea.get("thesis"),
             "key_risk": idea.get("key_risk"),
             "invalidation": idea.get("invalidation"),

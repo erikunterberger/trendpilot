@@ -111,8 +111,8 @@ def run(send_email: bool) -> None:
         notes.append("Investor profile not found — using default limits (10% max per position).")
         print("Warning: profile/investor-one-pager.md not found; using default limits.")
     if s.get("sizing_mode"):
-        notes.append(f"Sizing: {s['sizing_mode']} (PAPER_SIZING=aggressive; overrides the profile's "
-                     f"position cap and cash buffer on the paper account only).")
+        notes.append(f"Sizing: {s['sizing_mode']}. Set with the dashboard's risk slider; paper "
+                     f"account only, applies to new buys (open positions keep their size and stops).")
         print(f"Sizing: {s['sizing_mode']}.")
 
     # Brokerage account (read-only). Used locally for sizing, allocation and
@@ -262,6 +262,8 @@ def run(send_email: bool) -> None:
         "notes": notes,
         "stats": stats,
         "rules": policy["rules"],
+        "risk_level": s.get("risk_level", 1),
+        "risk_levels": strategy_mod.risk_levels_table(),
         "candidates": [{"ticker": e["ticker"], "setup": e["proposed_setup"],
                         "fundamentals": e["fundamentals"], "technicals": e["technicals"]}
                        for e in result["eligible"]],

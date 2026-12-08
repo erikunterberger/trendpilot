@@ -94,6 +94,16 @@ main { flex: 1; padding: 24px 28px; max-width: 1280px; width: 100%; margin: 0 au
 .refresh-status.error { color: var(--red); }
 .refresh-status.ok { color: var(--accent); }
 
+/* paper risk slider */
+.risk-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 6px 0 10px; }
+.risk-row input[type="range"] { flex: 1 1 220px; accent-color: var(--accent); }
+.risk-value { font-weight: 600; min-width: 150px; }
+.risk-detail { font-size: 13px; color: var(--muted); line-height: 1.5; margin-bottom: 12px; }
+.risk-detail b { color: var(--text); }
+.risk-warn { margin-top: 8px; color: var(--amber); }
+.risk-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.risk-actions .refresh-status { margin-bottom: 0; }
+
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 @media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } }
 

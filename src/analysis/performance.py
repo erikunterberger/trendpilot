@@ -24,6 +24,18 @@ from src.analysis.positions import position_return
 
 MIN_SAMPLE = 10
 DEFAULT_CONVICTION_FACTORS = {"5": 1.0, "4": 0.85, "3": 0.7, "2": 0.5, "1": 0.5}
+# Agent picks from before the risk slider: cautious sizing until aggressive
+# paper sizing (= level 3) was switched on.
+AGGRESSIVE_SINCE = "2026-11-30"
+
+
+def risk_level_of(p: dict) -> int | None:
+    """Risk level an agent position was sized at (None for legacy picks)."""
+    if p.get("source") != "agent":
+        return None
+    if p.get("risk_level"):
+        return int(p["risk_level"])
+    return 3 if (p.get("recommended_on") or "") >= AGGRESSIVE_SINCE else 1
 
 
 def _rows(book: dict) -> list[dict]:
@@ -39,6 +51,7 @@ def _rows(book: dict) -> list[dict]:
         rows.append({
             "ticker": p["ticker"], "source": p["source"], "setup": p["setup"],
             "category": p["category"], "conviction": p.get("conviction"), "horizon": p.get("horizon"),
+            "risk_level": risk_level_of(p),
             "closed": p["status"] == "closed",
             "ret": ret, "bench": bench,
             "excess": round(ret - bench, 2) if bench is not None else None,
@@ -112,6 +125,11 @@ def compute(book: dict) -> dict:
         "by_horizon_closed": _group(closed, lambda r: r["horizon"]),
         "by_conviction_closed": _group([r for r in closed if r["conviction"]],
                                        lambda r: "high (4-5)" if r["conviction"] >= 4 else "low (1-3)"),
+        # How each paper risk level has done (agent picks; open ones count once
+        # they're at least a day old). For Erik, not for the model: sizing is code's job.
+        "by_risk_level_all": _group([r for r in agent if r["closed"] or r["days"] > 0],
+                                    lambda r: r["risk_level"]),
+        "by_risk_level_closed": _group([r for r in agent if r["closed"]], lambda r: r["risk_level"]),
         "exit_reasons": dict(Counter(r["reason"] for r in closed)),
         "recent_closed": [
             {k: r[k] for k in ("ticker", "setup", "horizon", "ret", "bench", "excess", "reason", "days", "source")}

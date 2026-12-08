@@ -203,6 +203,15 @@ def track_record(stats: dict, policy: dict, backfill: dict | None = None) -> str
                   _table(head, [_row(k.replace("_", " "), v) for k, v in
                                 sorted(setups.items(), key=lambda kv: -(kv[1].get("avg_excess") or -999))]),
                   ""]
+    levels = {k: v for k, v in stats.get("by_risk_level_all", {}).items() if v.get("n") and k}
+    if levels:
+        closed_n = {k: (v.get("n") or 0) for k, v in stats.get("by_risk_level_closed", {}).items()}
+        parts += ["**This system's picks by paper risk level** (set with the dashboard slider; "
+                  "open trades count once they're a day old):", "",
+                  _table(head, [_row(f"Level {k} — {strat.RISK_LEVELS[k]['name']} "
+                                     f"({closed_n.get(k, 0)} closed)", v)
+                                for k, v in sorted(levels.items()) if k in strat.RISK_LEVELS]),
+                  ""]
     horizons = {k: v for k, v in stats.get("by_horizon_closed", {}).items() if v.get("n")}
     if horizons:
         parts += ["**Closed trades by how much room they got** (avg days held shows how long winners ran):", "",
