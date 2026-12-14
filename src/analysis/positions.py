@@ -27,6 +27,7 @@ from src import config
 from src.analysis import account as acct
 from src.analysis import strategy as strat
 from src.analysis import technicals
+from src.fetchers.broker_alpaca import DEAD_ORDER_STATUSES, AlpacaError
 from src.fetchers.fmp_client import FMPQuotaExhausted
 
 BOOK_PATH = config.REPORTS_DIR / "positions.json"
@@ -474,6 +475,14 @@ def update_positions(book: dict, today: str, history_fn, bench: list[dict], s: d
             if p["source"] == "agent":
                 signals.append(_signal(p, "NOT CHECKED", "FMP quota ran out before this position was priced — check it manually."))
             continue
+        if not bars and p["status"] == "pending" and today > p["plan"]["pending_expires"]:
+            # Without this, a limit buy on a stock that stopped trading never
+            # expired: the expiry check needed a price bar to run.
+            p["status"] = "cancelled"
+            p["closed_on"] = today
+            p["close_reason"] = "limit never reached"
+            signals.append(_signal_from_events(p, [{"type": "cancelled", "date": today}]))
+            continue
         if not bars:
             if p["source"] == "agent":
                 signals.append(_signal(p, "NO DATA", "No price history from FMP today — check the price, stop and target manually."))
@@ -482,6 +491,45 @@ def update_positions(book: dict, today: str, history_fn, bench: list[dict], s: d
         p["last_evaluated"] = today
         if p["source"] == "agent":
             signals.append(_signal_from_events(p, events))
+    return signals
+
+
+def drop_dead_orders(book: dict, snapshot: dict, today: str, order_lookup, tradable_lookup) -> list[dict]:
+    """Cancels waiting entries whose order no longer exists at the broker.
+
+    A pending entry reserves room in the allocation limits. When Alpaca
+    cancelled the order itself (AES, 12/2/2026: the stock stopped trading),
+    the book kept waiting and kept the room. Only for accounts the agent
+    trades itself; run it after update_positions, so an entry that filled is
+    already marked open.
+
+    Anything uncertain is left alone: an order that's still live, one that
+    filled, a pick made today, or a lookup that failed."""
+    held = acct.held(snapshot)
+    live = {o["symbol"] for o in snapshot.get("orders", []) if o.get("side") == "buy"}
+    signals = []
+    for p in agent_positions(book, ("pending",)):
+        t = p["ticker"]
+        if t in held or t in live or p["recommended_on"] >= today:
+            continue
+        try:
+            order = order_lookup(t)
+        except AlpacaError:
+            continue
+        if order and (order["filled_qty"] > 0 or order["status"] not in DEAD_ORDER_STATUSES):
+            continue
+        if tradable_lookup(t) is False:
+            why = "the stock no longer trades"
+        elif order:
+            why = f"Alpaca closed the order ({order['status']})"
+        else:
+            why = "no order was ever placed at Alpaca"
+        p["status"] = "cancelled"
+        p["closed_on"] = today
+        p["close_reason"] = f"dead order — {why}"
+        detail = f"Dropped the waiting limit buy: {why}. Its reserved room is free again."
+        p["signals"].append({"date": today, "action": "CANCEL", "detail": detail})
+        signals.append(_signal(p, "CANCEL", detail))
     return signals
 
 

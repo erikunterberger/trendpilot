@@ -102,6 +102,15 @@ def compute(bars: list[dict]) -> dict:
 
     day_change = daily[-1] if daily else None
 
+    # High-to-low span of the last 10 sessions. Near zero = the price is
+    # pinned, typically at a buyout offer.
+    range_10d = None
+    if len(bars) >= 10:
+        w = bars[-10:]
+        hi = max(b["high"] if b.get("high") is not None else b["close"] for b in w)
+        lo = min(b["low"] if b.get("low") is not None else b["close"] for b in w)
+        range_10d = (hi - lo) / last
+
     return {
         "as_of": bars[-1]["date"],
         "bars": len(bars),
@@ -116,6 +125,7 @@ def compute(bars: list[dict]) -> dict:
         "ret_12m": _round(_ret(closes, TRADING_DAYS["12m"])),
         "high_52w": _round(high_52w), "low_52w": _round(low_52w),
         "pct_from_52w_high": _round(last / high_52w - 1) if high_52w else None,
+        "range_10d": _round(range_10d),
         "volume_ratio": _round(vol_ratio, 2),
         "day_change": _round(day_change),
         "trend": trend,

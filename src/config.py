@@ -29,7 +29,11 @@ ALPACA_AUTOTRADE = os.getenv("ALPACA_AUTOTRADE", "").strip().lower()
 PAPER_SIZING = os.getenv("PAPER_SIZING", "").strip().lower()
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-ANALYSIS_MODEL = os.getenv("ANALYSIS_MODEL", "gemini-2.5-flash")
+ANALYSIS_MODEL = os.getenv("ANALYSIS_MODEL", "gemini-4-hydrogen")
+# Google Search grounding for Gemini. Off by default: the free tier doesn't
+# include it for current models, so every attempt was a refused request. "on"
+# only makes sense with a model/plan that has it.
+GEMINI_SEARCH = os.getenv("GEMINI_SEARCH", "").strip().lower() == "on"
 
 SMTP_HOST = os.getenv("SMTP_HOST", "")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))

@@ -161,6 +161,12 @@ def run(send_email: bool) -> None:
 
     print("Updating positions against prices since the last run...")
     position_signals = positions.update_positions(book, run_date, market_data.get_history, bench, s)
+    if account and account.get("env") == "paper" and paper_trader.enabled():
+        dropped = positions.drop_dead_orders(book, account, run_date, broker_alpaca.last_buy_order,
+                                             broker_alpaca.is_tradable)
+        for x in dropped:
+            print(f"  Dead order: {x['ticker']} — {x['detail']}")
+        position_signals = _merge_signals(position_signals, dropped)
     positions.save_book(book)  # price-rule exits are kept even if Gemini fails below
 
     stats = performance.compute(book)
@@ -181,9 +187,13 @@ def run(send_email: bool) -> None:
         "blocked_setups": policy["blocked_setups"],
         "max_share_price": max_share_price,
         "max_new_ideas": s["max_new_ideas"],
+        "is_tradable": broker_alpaca.is_tradable if account else None,
     }), notes)
     if alpaca_data.used:
         print(f"  Price data from Alpaca (not covered by FMP): {', '.join(sorted(alpaca_data.used))}")
+    if analyzer.substituted_model():
+        notes.append(f"Google answered with a different AI model than requested: {analyzer.substituted_model()} "
+                     f"instead of {config.ANALYSIS_MODEL}. Pick a current model with ANALYSIS_MODEL in .env.")
     if analyzer.search_blocked():
         notes.append("Google Search was unavailable to the AI today (Gemini quota), so stories "
                      "weren't fact-checked live; the analysis used only the fetched news and data.")

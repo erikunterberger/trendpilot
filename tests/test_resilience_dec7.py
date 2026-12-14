@@ -40,9 +40,10 @@ class SearchFallback(unittest.TestCase):
     def setUp(self):
         analyzer.reset_search_state()
         self.addCleanup(analyzer.reset_search_state)
-        p = mock.patch.object(analyzer.time, "sleep")
-        p.start()
-        self.addCleanup(p.stop)
+        for p in (mock.patch.object(analyzer.time, "sleep"),
+                  mock.patch.object(analyzer.config, "GEMINI_SEARCH", True)):
+            p.start()
+            self.addCleanup(p.stop)
 
     def test_grounding_429_switches_to_plain_and_stays_off(self):
         client = SimpleNamespace(models=FakeModels())
@@ -65,6 +66,36 @@ class SearchFallback(unittest.TestCase):
     def test_plain_429_recovers_on_retry(self):
         client = SimpleNamespace(models=FakeModels(plain_errors=1))
         self.assertEqual(analyzer._generate(client, "x", use_search=False), "OK")
+
+
+    def test_search_off_in_config_never_tries_it(self):
+        client = SimpleNamespace(models=FakeModels())
+        with mock.patch.object(analyzer.config, "GEMINI_SEARCH", False):
+            self.assertEqual(analyzer._generate(client, "screen"), "OK")
+        self.assertEqual(client.models.calls, [(False, "screen" + analyzer.NO_SEARCH_NOTE)])
+        self.assertFalse(analyzer.search_blocked())  # turned off, not refused
+
+
+class ModelSubstitution(unittest.TestCase):
+    def check(self, asked, got):
+        analyzer.reset_search_state()
+        self.addCleanup(analyzer.reset_search_state)
+        answer = SimpleNamespace(candidates=[], text="OK", model_version=got)
+        client = SimpleNamespace(models=SimpleNamespace(generate_content=lambda **kw: answer))
+        with mock.patch.object(analyzer.config, "ANALYSIS_MODEL", asked):
+            analyzer._generate(client, "x", use_search=False)
+        return analyzer.substituted_model()
+
+    def test_a_different_model_is_reported(self):
+        self.assertEqual(self.check("gemini-2.5-flash", "gemini-3.5-flash-lite"), "gemini-3.5-flash-lite")
+        self.assertEqual(self.check("gemini-3.5-flash", "gemini-3.5-flash-lite"), "gemini-3.5-flash-lite")
+
+    def test_the_same_model_is_not(self):
+        for asked, got in (("gemini-4-hydrogen", "gemini-4-hydrogen"), ("gemini-4-hydrogen", "gemini-4-hydrogen-001"),
+                           ("models/gemini-4-hydrogen", "gemini-4-hydrogen"), ("gemini-flash-latest", "gemini-3.8-flash"),
+                           ("gemini-4-hydrogen", None)):
+            with self.subTest(asked=asked, got=got):
+                self.assertIsNone(self.check(asked, got))
 
 
 class NetworkWait(unittest.TestCase):

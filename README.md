@@ -141,7 +141,7 @@ cp -r profile.example profile    # then edit your limits
 | `FMP_API_KEY` | prices, history, fundamentals, movers | 250 requests/day; covers a limited set of mostly large-cap symbols |
 | `NEWSAPI_KEY` | headlines | 100 requests/day (developer tier) |
 | `GEMINI_API_KEY` | analysis | free tier via Google AI Studio |
-| `ANALYSIS_MODEL` | Gemini model name | defaults to `gemini-2.5-flash` |
+| `ANALYSIS_MODEL` | Gemini model name | defaults to `gemini-4-hydrogen` (free tier: 20 requests/day; a run uses about 4) |
 
 Run it:
 
@@ -172,7 +172,7 @@ python -m src.fetchers.alpaca_data KHC  # price-data fallback check: daily bars 
 
 With an account connected, TrendPilot sizes in **whole shares** (Alpaca only allows day orders on fractional shares, so they can't hold a standing stop), only considers stocks you can afford one share of, counts real holdings against allocation limits, and checks your stop orders every run (missing, partial, too low, should switch to trailing, still holding something the plan sold). It also warns if margin or short selling is enabled.
 
-With `ALPACA_AUTOTRADE=paper`, each run also places the trades: one OTO order per entry (limit buy + stop), stop raises, the switch to a native trailing stop, exits, and cancellation of entries that never filled. Paper equity vs. the S&P 500 since auto-trading began is shown in every report. **There is no live auto-trading.**
+With `ALPACA_AUTOTRADE=paper`, each run also places the trades: one OTO order per entry (limit buy + stop), stop raises, the switch to a native trailing stop, exits, and cancellation of entries that never filled. A waiting entry whose order Alpaca has closed itself (for example because the stock stopped trading) is dropped, so it stops reserving room for new buys. Paper equity vs. the S&P 500 since auto-trading began is shown in every report. **There is no live auto-trading.**
 
 The default sizing is deliberately cautious (0.75% risk per trade, 10% per position, at most 70% invested), so a paper account mostly sits in cash and roughly tracks it. For the paper account, the dashboard has a **risk slider** (levels 1–6, saved to `profile/risk_level.json`). It isn't live: each run reads the level once at the start and sizes that run's *new* buys; open positions keep their size and stops, and exits are identical at every level. No level lowers the quality bar or adds margin, options or leveraged ETFs.
 
@@ -212,8 +212,10 @@ No network access needed. Covers stops, gaps, breakeven, trailing and flat-trade
 
 - **No proven edge yet.** The rules follow well-documented effects (momentum, trend following, risk-based sizing), but whether this combination beats the S&P 500 is exactly what the paper-trading test measures.
 - **Daily data.** Positions are re-evaluated once a day; intraday protection comes from stop orders at the broker.
+- **Screening only looks at new names.** Stocks already held or on order are reviewed separately and don't use up candidate slots. Stocks the broker no longer trades, and stocks whose price is pinned (under 1.5% range in 10 sessions, typical of a pending buyout; funds exempt), are skipped.
 - **Free-tier data.** FMP's free plan covers a limited symbol set. With Alpaca keys configured, missing price history and quotes come from Alpaca's market-data API instead (`src/fetchers/alpaca_data.py`, read-only; data more than a week old, such as a delisted stock's, is ignored), but company profiles and ratios still need FMP coverage.
-- **Search grounding can disappear.** Gemini's Google Search tool has its own quota; when it refuses (HTTP 429), the run switches to plain Gemini for the rest of the analysis, tells the model to rely only on the fetched data, and notes it in the report.
+- **No live fact-checking by default.** Gemini's free tier doesn't include Google Search for current models, so the analysis relies on the fetched news and data and is told to label anything else as an inference. `GEMINI_SEARCH=on` enables it for a plan that has it; if Google refuses (HTTP 429), the run carries on without it.
+- **Models get retired.** Google can serve a retired model name with a different model without an error. Each run compares the model that answered with the one requested and puts a warning in the report if they differ.
 - **Paper fills are generous.** Real fills would usually be somewhat worse.
 - **No chart-pattern recognition.** Signals come from price-derived indicators, not drawn patterns, by design: the evidence for classic patterns is weak.
 

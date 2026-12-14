@@ -26,6 +26,10 @@ class AlpacaError(RuntimeError):
     """Alpaca couldn't be reached or refused the request."""
 
 
+# An entry order in one of these states can never fill.
+DEAD_ORDER_STATUSES = ("canceled", "expired", "rejected")
+
+
 def is_configured() -> bool:
     return bool(config.ALPACA_API_KEY_ID and config.ALPACA_API_SECRET_KEY)
 
@@ -101,6 +105,30 @@ def _order(o: dict) -> dict:
         "trail_percent": trail_pct,
         "status": o.get("status"),
     }
+
+
+def is_tradable(symbol: str) -> bool | None:
+    """False when Alpaca says the stock can't be traded (delisted, acquired,
+    halted from trading there); None when that couldn't be determined, which
+    callers must not treat as a no."""
+    try:
+        a = _get(f"/v2/assets/{symbol}")
+    except AlpacaError:
+        return None
+    if not isinstance(a, dict) or "tradable" not in a:
+        return None
+    return bool(a["tradable"]) and a.get("status", "active") == "active"
+
+
+def last_buy_order(symbol: str) -> dict | None:
+    """{"status", "filled_qty"} of the newest buy order for a symbol, in any
+    state, or None if there never was one. Raises AlpacaError on failure."""
+    rows = _get("/v2/orders", {"status": "all", "symbols": symbol, "limit": 50, "direction": "desc"})
+    buys = [o for o in rows or [] if o.get("side") == "buy" and (o.get("symbol") or "").upper() == symbol]
+    if not buys:
+        return None
+    o = max(buys, key=lambda x: x.get("submitted_at") or x.get("created_at") or "")
+    return {"status": o.get("status"), "filled_qty": _f(o.get("filled_qty")) or 0.0}
 
 
 def get_snapshot() -> dict:

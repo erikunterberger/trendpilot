@@ -49,10 +49,19 @@ UNAFFORDABLE = "share price too high to buy one whole share within the per-posit
 
 CONSTRAINED_SCREEN_NOTE = """
 Note: many candidates will be screened out because their share price is \
-too high for this account to buy in whole shares. So list 20-25 tickers \
-instead of 10-15, and make sure plenty of them are lower-priced shares — \
-still real companies or funds, never penny stocks or micro-caps.
+too high for this account to buy in whole shares. Make sure plenty of them \
+are lower-priced shares — still real companies or funds, never penny stocks \
+or micro-caps.
 """
+
+ALREADY_ACTIVE = "already held or on order"
+NOT_TRADABLE = "no longer trades at the broker"
+PINNED = "price is pinned (barely moved in 10 sessions, typical of a pending buyout)"
+# A stock whose whole 10-session range is under this has nothing left to
+# ride. AES sat at 0.5-1.5% for weeks before its shares stopped trading;
+# ordinary low-volatility stocks (KO, VZ, PFE) stay above ~1.8%. Funds are
+# exempt: calm index and bond funds do go this quiet.
+PINNED_RANGE_10D = 0.015
 
 _SETUP_LINES = "\n".join(f"- {k}: {v}" for k, v in strat.SETUPS.items() if k in strat.SELECTABLE_SETUPS)
 _CATEGORY_LINES = "\n".join(f"- {k}: {v}" for k, v in strat.CATEGORIES.items())
@@ -172,7 +181,9 @@ advisor before acting.
 CANDIDATE_PROMPT = f"""\
 You are screening for a daily trading report. From the data below (and \
 Google Search to verify names or surface strong candidates the day's data \
-missed), list the 10-15 tickers most worth deep analysis today. Spread \
+missed), list the 20-25 tickers most worth deep analysis today. Every one \
+must be NEW: never list a ticker that appears in `open_positions` (already \
+held or on order; those are reviewed separately). Spread \
 across the categories, but favor setups with a positive measured record in \
 `agent_track_record` and never propose setups listed in `blocked_setups`. \
 Never propose leveraged or inverse ETFs, or anything under ~$250M market \
@@ -239,14 +250,41 @@ NO_SEARCH_NOTE = ("\n\nNote: Google Search is unavailable for this run. Rely onl
                   "provided here, and label anything not supported by it as an inference.")
 _search_blocked = False
 
+# Google can answer a retired model name with a different, smaller model and
+# say so only in the response: gemini-2.5-flash was served by
+# gemini-3.5-flash-lite for days (found 12/13/2026).
+_substituted_by: str | None = None
+
 
 def search_blocked() -> bool:
+    """Search was asked for and refused this run (not: turned off in config)."""
     return _search_blocked
 
 
+def substituted_model() -> str | None:
+    """The model that really answered, if it isn't the one asked for."""
+    return _substituted_by
+
+
 def reset_search_state() -> None:
-    global _search_blocked
+    global _search_blocked, _substituted_by
     _search_blocked = False
+    _substituted_by = None
+
+
+def _check_model(response) -> None:
+    global _substituted_by
+    asked = config.ANALYSIS_MODEL.removeprefix("models/")
+    got = (getattr(response, "model_version", None) or "").removeprefix("models/")
+    # "-001"-style versions of the same model are fine; "-latest" names are
+    # meant to resolve to something else.
+    if not got or asked.endswith("latest") or got == asked:
+        return
+    if got.startswith(asked + "-") and got[len(asked) + 1:].replace("-", "").isdigit():
+        return
+    if _substituted_by is None:
+        print(f"  Warning: asked for {asked}, but Google answered with {got}.")
+    _substituted_by = got
 
 
 def _config(system, max_tokens, use_search, json_mode):
@@ -263,7 +301,7 @@ def _generate(client, contents: str, system: str | None = None,
               use_search: bool = True, max_tokens: int = 32768,
               json_mode: bool = False) -> str:
     global _search_blocked
-    if use_search and _search_blocked:
+    if use_search and (_search_blocked or not config.GEMINI_SEARCH):
         use_search, contents = False, contents + NO_SEARCH_NOTE
     cfg = _config(system, max_tokens, use_search, json_mode)
 
@@ -296,6 +334,7 @@ def _generate(client, contents: str, system: str | None = None,
             time.sleep(wait)
             attempt += 1
 
+    _check_model(response)
     finish_reason = None
     if response.candidates:
         finish_reason = response.candidates[0].finish_reason
@@ -428,8 +467,16 @@ def _candidate_technicals(symbol: str, bench_tech: dict) -> dict:
     return tech
 
 
+def _is_pinned(fundamentals: dict, tech: dict) -> bool:
+    if fundamentals.get("isEtf") or fundamentals.get("isFund"):
+        return False
+    r = tech.get("range_10d")
+    return r is not None and r < PINNED_RANGE_10D
+
+
 def screen_candidates(candidates: list[dict], bench_tech: dict, blocked: dict,
-                      max_share_price: float | None = None) -> tuple[list[dict], list[dict]]:
+                      max_share_price: float | None = None, active=frozenset(),
+                      is_tradable=None) -> tuple[list[dict], list[dict]]:
     """Universe rules, learned blocks and affordability first (one cached
     profile call each), then fundamentals + technicals for the survivors.
     Returns (eligible, rejected). Each eligible entry carries the data the
@@ -437,18 +484,27 @@ def screen_candidates(candidates: list[dict], bench_tech: dict, blocked: dict,
 
     max_share_price: with a connected account, the most one whole share can
     cost while staying inside the per-position cap. Pricier candidates are
-    dropped here, before any further FMP calls are spent on them."""
-    by_symbol = {}
+    dropped here, before any further FMP calls are spent on them.
+
+    active: tickers already held or on order. They're dropped before the
+    MAX_SCREENED cut, so they never take a slot from a new name.
+    is_tradable: optional broker check, symbol -> True/False/None (unknown)."""
+    by_symbol, repeats = {}, []
     for c in candidates:
         if not isinstance(c, dict):
             continue
         t = (c.get("ticker") or "").strip().upper()
+        if t in active:
+            if t not in repeats:
+                repeats.append(t)
+            continue
         if t and not t.startswith("^") and t not in by_symbol:
             by_symbol[t] = c
         if len(by_symbol) >= MAX_SCREENED:
             break
 
-    eligible, rejected, survivors = [], [], []
+    eligible, survivors = [], []
+    rejected = [{"ticker": t, "reason": ALREADY_ACTIVE} for t in repeats]
     for t, c in by_symbol.items():
         setup = strat.normalize_setup(c.get("setup"))
         try:
@@ -461,6 +517,8 @@ def screen_candidates(candidates: list[dict], bench_tech: dict, blocked: dict,
             ok, why = False, blocked[setup]
         if ok and max_share_price and (profile.get("price") or 0) > max_share_price:
             ok, why = False, UNAFFORDABLE
+        if ok and is_tradable and is_tradable(t) is False:
+            ok, why = False, NOT_TRADABLE
         if not ok:
             rejected.append({"ticker": t, "reason": why})
             continue
@@ -476,6 +534,9 @@ def screen_candidates(candidates: list[dict], bench_tech: dict, blocked: dict,
             continue
         if not tech:
             rejected.append({"ticker": t, "reason": "no price data"})
+            continue
+        if _is_pinned(f, tech):
+            rejected.append({"ticker": t, "reason": PINNED})
             continue
         eligible.append({
             "ticker": t,
@@ -535,8 +596,8 @@ def system_prompt(max_ideas: int = 5) -> str:
 def build_analysis(market_snapshot: dict, news_bundle: dict, history: list[dict], ctx: dict) -> dict:
     """Runs the full pipeline. ctx: today, constraints, track_record,
     open_positions, benchmark_technicals, blocked_setups, and optionally
-    max_share_price (used locally for screening; never put in the payload)
-    and max_new_ideas (default 5).
+    max_share_price and is_tradable (used locally for screening; never put
+    in the payload) and max_new_ideas (default 5).
 
     Returns {report, ideas, reviews, eligible, rejected, dropped}."""
     client = _client()
@@ -546,7 +607,7 @@ def build_analysis(market_snapshot: dict, news_bundle: dict, history: list[dict]
     print("  Stage 1/4: screening candidates...")
     screen_prompt = CANDIDATE_PROMPT + (CONSTRAINED_SCREEN_NOTE if ctx.get("max_share_price") else "")
     try:
-        # Gemini 2.5 counts its internal "thinking" toward the output limit,
+        # Gemini counts its internal "thinking" toward the output limit,
         # so a small limit truncated the list; 4096 produced no candidates.
         candidates_text = _generate(client, screen_prompt + "\n\nDATA:\n" + payload_json, max_tokens=16384)
     except genai_errors.APIError as e:
@@ -557,7 +618,9 @@ def build_analysis(market_snapshot: dict, news_bundle: dict, history: list[dict]
 
     print("  Fetching fundamentals and price history for candidates...")
     eligible, rejected = screen_candidates(candidates, ctx.get("benchmark_technicals") or {},
-                                           ctx.get("blocked_setups") or {}, ctx.get("max_share_price"))
+                                           ctx.get("blocked_setups") or {}, ctx.get("max_share_price"),
+                                           active={p["ticker"] for p in ctx.get("open_positions") or []},
+                                           is_tradable=ctx.get("is_tradable"))
     print(f"  Eligible: {', '.join(e['ticker'] for e in eligible) or '(none)'}")
     for r in rejected:
         print(f"  Rejected {r['ticker']}: {r['reason']}")
