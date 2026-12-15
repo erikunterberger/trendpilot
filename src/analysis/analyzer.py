@@ -33,8 +33,14 @@ from src.fetchers.fundamentals import get_fundamentals
 
 # Transient server-side / quota conditions worth a retry rather than a dead run.
 RETRYABLE_STATUS_CODES = (429, 500, 502, 503, 504)
-MAX_LLM_ATTEMPTS = 3
+# The main model (config.ANALYSIS_MODEL) gets this many tries per request,
+# waiting 20, 40, 60, 80 s in between (~3 min), before a backup is considered.
+MAX_LLM_ATTEMPTS = 5
 RETRY_BACKOFF_SECONDS = 20
+MAX_BACKOFF_SECONDS = 90
+BACKUP_ATTEMPTS = 2
+# A model that no longer exists can't be waited out.
+MODEL_GONE_CODES = (404,)
 
 # Screening: up to MAX_SCREENED candidates get the cheap checks (a profile,
 # cached for a week); at most MAX_DEEP survivors get ratios, analyst targets
@@ -250,6 +256,9 @@ NO_SEARCH_NOTE = ("\n\nNote: Google Search is unavailable for this run. Rely onl
                   "provided here, and label anything not supported by it as an inference.")
 _search_blocked = False
 
+# Which model answered each request this run, and whether it was a backup.
+_answers: list[dict] = []
+
 # Google can answer a retired model name with a different, smaller model and
 # say so only in the response: gemini-2.5-flash was served by
 # gemini-3.5-flash-lite for days (found 12/13/2026).
@@ -266,15 +275,21 @@ def substituted_model() -> str | None:
     return _substituted_by
 
 
+def backup_answers() -> list[dict]:
+    """Requests this run that a backup model answered, with why."""
+    return [a for a in _answers if a["backup"]]
+
+
 def reset_search_state() -> None:
     global _search_blocked, _substituted_by
     _search_blocked = False
     _substituted_by = None
+    _answers.clear()
 
 
-def _check_model(response) -> None:
+def _check_model(response, requested: str) -> None:
     global _substituted_by
-    asked = config.ANALYSIS_MODEL.removeprefix("models/")
+    asked = requested.removeprefix("models/")
     got = (getattr(response, "model_version", None) or "").removeprefix("models/")
     # "-001"-style versions of the same model are fine; "-latest" names are
     # meant to resolve to something else.
@@ -305,36 +320,54 @@ def _generate(client, contents: str, system: str | None = None,
         use_search, contents = False, contents + NO_SEARCH_NOTE
     cfg = _config(system, max_tokens, use_search, json_mode)
 
-    # Gemini's free tier returns 503 under load often enough that a single
-    # transient failure used to abort the whole run — after every market and
-    # news call had already been spent. Retry the retryable codes first.
-    response = None
-    attempt = 1
-    while attempt <= MAX_LLM_ATTEMPTS:
-        try:
-            response = client.models.generate_content(
-                model=config.ANALYSIS_MODEL, contents=contents, config=cfg
-            )
+    # Every request starts with the main model, and moves to a backup only
+    # when the main one can't answer at all: it was retried for ~3 minutes
+    # (overloaded or out of quota), or it no longer exists. Any other error
+    # (a bad request, a rejected key) is raised: a backup can't fix those.
+    primary = config.ANALYSIS_MODEL
+    chain = [primary] + [m for m in config.GEMINI_FALLBACK_MODELS if m != primary]
+    response, model, why_backup = None, primary, None
+    for i, model in enumerate(chain):
+        tries = MAX_LLM_ATTEMPTS if i == 0 else BACKUP_ATTEMPTS
+        if i:
+            print(f"  {chain[0]} can't answer ({why_backup}); using backup model {model} for this request.")
+        attempt, last_error = 1, None
+        while attempt <= tries:
+            try:
+                response = client.models.generate_content(model=model, contents=contents, config=cfg)
+                break
+            except genai_errors.APIError as e:
+                code = getattr(e, "code", None)
+                if code == 429 and use_search:
+                    # Most likely the grounding quota, not the model's: drop
+                    # search for the rest of the run and try again right away.
+                    _search_blocked = True
+                    use_search, contents = False, contents + NO_SEARCH_NOTE
+                    cfg = _config(system, max_tokens, use_search, json_mode)
+                    print("  Gemini refused Google Search (429 quota); continuing without search this run.")
+                    continue
+                last_error = e
+                if code in MODEL_GONE_CODES:
+                    break
+                if code not in RETRYABLE_STATUS_CODES:
+                    raise
+                if attempt == tries:
+                    break
+                wait = min(RETRY_BACKOFF_SECONDS * attempt, MAX_BACKOFF_SECONDS)
+                print(f"  {model} returned {code}; retrying in {wait}s (attempt {attempt}/{tries})...")
+                time.sleep(wait)
+                attempt += 1
+        if response is not None:
             break
-        except genai_errors.APIError as e:
-            code = getattr(e, "code", None)
-            if code == 429 and use_search:
-                # Most likely the grounding quota, not the model's: drop
-                # search for the rest of the run and try again right away.
-                _search_blocked = True
-                use_search, contents = False, contents + NO_SEARCH_NOTE
-                cfg = _config(system, max_tokens, use_search, json_mode)
-                print("  Gemini refused Google Search (429 quota); continuing without search this run.")
-                continue
-            if code not in RETRYABLE_STATUS_CODES or attempt == MAX_LLM_ATTEMPTS:
-                raise
-            wait = RETRY_BACKOFF_SECONDS * attempt
-            print(f"  Gemini returned {code}; retrying in {wait}s "
-                  f"(attempt {attempt}/{MAX_LLM_ATTEMPTS})...")
-            time.sleep(wait)
-            attempt += 1
+        if i == 0:
+            code = getattr(last_error, "code", None)
+            why_backup = (f"HTTP {code}: model not found" if code in MODEL_GONE_CODES
+                          else f"HTTP {code} on all {tries} tries")
+        if i == len(chain) - 1:
+            raise last_error
 
-    _check_model(response)
+    _answers.append({"model": model, "backup": model != primary, "why": why_backup if model != primary else None})
+    _check_model(response, model)
     finish_reason = None
     if response.candidates:
         finish_reason = response.candidates[0].finish_reason

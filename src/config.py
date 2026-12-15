@@ -34,6 +34,10 @@ ANALYSIS_MODEL = os.getenv("ANALYSIS_MODEL", "gemini-4-hydrogen")
 # include it for current models, so every attempt was a refused request. "on"
 # only makes sense with a model/plan that has it.
 GEMINI_SEARCH = os.getenv("GEMINI_SEARCH", "").strip().lower() == "on"
+# Last-resort models, in order, used only when ANALYSIS_MODEL can't answer at
+# all (see analyzer._generate). Empty = no backup.
+GEMINI_FALLBACK_MODELS = [m.strip() for m in os.getenv(
+    "GEMINI_FALLBACK_MODELS", "gemini-3.8-flash,gemini-3.5-flash-lite").split(",") if m.strip()]
 
 SMTP_HOST = os.getenv("SMTP_HOST", "")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))

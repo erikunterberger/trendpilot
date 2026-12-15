@@ -41,7 +41,8 @@ class SearchFallback(unittest.TestCase):
         analyzer.reset_search_state()
         self.addCleanup(analyzer.reset_search_state)
         for p in (mock.patch.object(analyzer.time, "sleep"),
-                  mock.patch.object(analyzer.config, "GEMINI_SEARCH", True)):
+                  mock.patch.object(analyzer.config, "GEMINI_SEARCH", True),
+                  mock.patch.object(analyzer.config, "GEMINI_FALLBACK_MODELS", [])):
             p.start()
             self.addCleanup(p.stop)
 

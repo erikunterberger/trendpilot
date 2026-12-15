@@ -191,6 +191,13 @@ def run(send_email: bool) -> None:
     }), notes)
     if alpaca_data.used:
         print(f"  Price data from Alpaca (not covered by FMP): {', '.join(sorted(alpaca_data.used))}")
+    backups = analyzer.backup_answers()
+    if backups:
+        used = sorted({b["model"] for b in backups})
+        notes.append(f"Backup AI model used for {len(backups)} of today's AI requests ({', '.join(used)}): "
+                     f"{config.ANALYSIS_MODEL} couldn't answer ({backups[0]['why']}). Picks made with a backup "
+                     f"model may be weaker.")
+        print(f"  Backup model used for {len(backups)} request(s): {', '.join(used)}.")
     if analyzer.substituted_model():
         notes.append(f"Google answered with a different AI model than requested: {analyzer.substituted_model()} "
                      f"instead of {config.ANALYSIS_MODEL}. Pick a current model with ANALYSIS_MODEL in .env.")
